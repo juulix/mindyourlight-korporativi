@@ -22,41 +22,53 @@
     canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block';
     el.appendChild(canvas);
 
-    var cw = 0, ch = 0, dpr = 1, set = 'v720', fw = 720, fh = 1280;
-    var imgs = new Array(N), loaded = new Array(N);
+    var cw = 0, ch = 0, dpr = 1, fw = 1080, fh = 1920;
+    var imgs = new Array(577), loaded = new Array(577);
     var lit = opts.lit !== false, f = lit ? F0 : 0, ft = f, playing = null;
     var raf = 0, paused = false, last = 0, dirty = true, lastColor = '', lastWarm = -1;
 
+
+    // Frame positions in the page remain at 10 fps. The lift and bloom have 30 fps samples.
+    function patch(i) { return i > 420 && i < 483 && i !== 450; }
     function pickSet() {
-      // chosen once: switching sets mid-scroll reloads all 200 frames (the picture froze on big phones);
-      // phones always take v720, it decodes fast enough to keep up with a finger swipe
-      if (imgs[0]) return;
-      var need = ch * dpr;
-      var s = (window.innerWidth > 900 && need > 1350 && meta.sizes && meta.sizes.v1080) ? 'v1080' : 'v720';
-      {
-        set = s; fw = (meta.sizes && meta.sizes[s] ? meta.sizes[s][0] : 720); fh = (meta.sizes && meta.sizes[s] ? meta.sizes[s][1] : 1280);
-        load();
+      if (imgs[195]) return;
+      var pending = [], active = 0;
+      for (var k = 195; k <= 576; k++) {
+        if (k % 3 === 0 || (k >= 402 && k < 483) || k >= 495) pending.push(k);
       }
-    }
-    function src(i) { return base + set + '/' + (i < 10 ? '00' : i < 100 ? '0' : '') + i + '.webp'; }
-    function load() {
-      imgs = new Array(N); loaded = new Array(N);
-      // coarse pass first (every 8th, plus the frames we need right now), then everything
-      var order = [], seen = {};
-      function add(i) { i = clamp(i | 0, 0, N - 1); if (!seen[i]) { seen[i] = 1; order.push(i); } }
-      add(Math.round(f)); add(0); add(F0);
-      for (var s = 8; s >= 1; s = s >> 1) for (var i = 0; i < N; i += s) add(i);
-      var k = 0, inflight = 0;
-      (function pump() {
-        while (inflight < 6 && k < order.length) {
-          (function (i) {
-            var im = new Image(); im.decoding = 'async';
-            im.onload = function () { loaded[i] = true; inflight--; if (Math.abs(i - f) < 12) { dirty = true; lastWarm = -1; } pump(); };
-            im.onerror = function () { inflight--; pump(); };
-            im.src = src(i); imgs[i] = im; inflight++;
-          })(order[k++]);
+      function priority(i) {
+        if (i === 195 || i === 450 || i === 576) return i / 1000;
+        var distance = Math.abs(i - ft * 3);
+        if (distance < 9) return 1 + distance;
+        return distance + (i % 24 === 0 ? 10 : i % 3 === 0 ? 410 : 810);
+      }
+      function pump() {
+        while (active < 6 && pending.length) {
+          var best = 0;
+          for (var n = 1; n < pending.length; n++) {
+            if (priority(pending[n]) < priority(pending[best])) best = n;
+          }
+          load(pending.splice(best, 1)[0]);
         }
-      })();
+      }
+      function load(i) {
+        active++;
+        var im = imgs[i] = new Image();
+        im.decoding = 'async';
+        im.onload = function () {
+          loaded[i] = true;
+          if (i === 195 || i === 450 || Math.abs(i - f * 3) < 24) dirty = true;
+          active--; pump();
+        };
+        im.onerror = function () {
+          if (i === 195 && !im.dataset.retry) {
+            im.dataset.retry = '1'; im.src = base + 'v1080/065.webp'; return;
+          }
+          active--; pump();
+        };
+        im.src = base + 'bloom/' + i + '.webp';
+      }
+      pump();
     }
     // ask the browser to decode the frames just ahead of the playhead; it keeps and evicts them itself
     // (an ImageBitmap cache of 1080p frames ran a Retina Mac tab out of memory)
@@ -64,16 +76,18 @@
     function warm(c) {
       for (var d = -WIN; d <= WIN; d++) {
         var i = c + d;
-        if (i < 0 || i >= N || !loaded[i] || decoded[i] || !imgs[i].decode) continue;
+        if (i < 0 || i > 576 || !loaded[i] || decoded[i] || !imgs[i].decode) continue;
         decoded[i] = true;
         imgs[i].decode().catch(function () {});
       }
     }
+    function available(i) { return loaded[i] && (!patch(i) || loaded[450]); }
     function nearest(i) {
-      if (loaded[i]) return i;
-      for (var d = 1; d < N; d++) {
-        if (i - d >= 0 && loaded[i - d]) return i - d;
-        if (i + d < N && loaded[i + d]) return i + d;
+      if (i === 195 && !loaded[195]) return -1;
+      if (available(i)) return i;
+      for (var d = 1; d < 577; d++) {
+        if (i - d >= 0 && available(i - d)) return i - d;
+        if (i + d < 577 && available(i + d)) return i + d;
       }
       return -1;
     }
@@ -89,19 +103,25 @@
     function color() { return meta.bg[clamp(Math.round(f), 0, N - 1)]; }
 
     function draw() {
-      var i = nearest(clamp(Math.round(f), 0, N - 1));
+      var i = nearest(clamp(Math.round(f*3),195,576));
       var bg = color();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.fillStyle = bg; ctx.fillRect(0, 0, canvas.width, canvas.height);
       if (i >= 0) {
         var W = canvas.width, H = canvas.height;
         var s = Math.min(Math.max(W / fw, H / fh), H / (BAND * fh));
+        var pull=clamp((f-163)/21,0,1);
+        pull=pull*pull*(3-2*pull);
+        if(window.innerWidth>900)s+=(Math.min(s,H/(fh*.79),W/(fw*.97))-s)*pull;
         var dh = fh * s, dy = (H - dh) / 2;
         // optional framing per frame (phones pull back as the bouquet grows, so it fits above the text)
         var z = opts.frame && opts.frame(f, W, H, fw, fh);
         if (z) { var s1 = z.h * H / (z.span * fh), dy1 = z.cy * H - z.mid * fh * s1; s = s + (s1 - s) * z.t; dh = fh * s; dy = dy + (dy1 - dy) * z.t; }
         var dw = fw * s, dx = (W - dw) / 2;
-        ctx.drawImage(imgs[i], dx, dy, dw, dh);
+        if (patch(i)) {
+          if(loaded[450])ctx.drawImage(imgs[450],dx,dy,dw,dh);
+          ctx.drawImage(imgs[i],dx+dw*210/810,dy,dw*380/810,dh*870/1440);
+        }else ctx.drawImage(imgs[i], dx, dy, dw, dh);
         // feather the photo into the fill colour where it doesn't reach the edges
         var fe = Math.min(70 * dpr, dw * 0.12);
         if (dx > 0.5) {
@@ -129,7 +149,7 @@
         f = ft = playing.from + (playing.to - playing.from) * ease(u); dirty = true;
         if (u >= 1) { var pr = playing; playing = null; lit = true; pr.resolve(); }
       } else if (Math.abs(ft - f) > 0.01) {
-        f += (ft - f) * Math.min(1, dt * 10); dirty = true;
+        f += (ft - f) * Math.min(1, dt * (f>=155 ? 7.5 : 10)); dirty = true;
       } else if (f !== ft) { f = ft; dirty = true; }
       if (dirty) draw();
       raf = requestAnimationFrame(frame);
@@ -142,7 +162,11 @@
 
     return {
       setProgress: function (p) { if (!lit || playing) return; ft = F0 + clamp(+p || 0, 0, 1) * (N - 1 - F0); start(); },
-      setFrame: function (fr) { if (!lit || playing) return; ft = clamp(+fr || 0, 0, N - 1); start(); },
+      setFrame: function (fr) { if (!lit || playing) return; ft = clamp(+fr || 0, 0, N - 1);
+      if(ft>=156&&ft<=192){
+        var u=(ft-156)/36;
+        ft=u<.17?156+9*u/.17:165+27*(1-Math.pow((1-u)/.83,1.27));
+      } start(); },
       redraw: function () { dirty = true; start(); },
       ignite: function () {
         if (lit) return Promise.resolve();
