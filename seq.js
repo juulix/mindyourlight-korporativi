@@ -66,7 +66,7 @@
           }
           active--; pump();
         };
-        im.src = base + 'bloom/' + i + '.webp';
+        im.src = base + 'bloom/' + i + '.webp' + (i <= 294 ? '?v=focus1' : '');
       }
       pump();
     }
@@ -114,6 +114,11 @@
         pull=pull*pull*(3-2*pull);
         if(window.innerWidth>900)s+=(Math.min(s,H/(fh*.79),W/(fw*.97))-s)*pull;
         var dh = fh * s, dy = (H - dh) / 2;
+        if(window.innerWidth>900){
+          var offset=Math.max(0,dy+dh*.837-H*.91);
+          dy-=Math.min(offset,(dh-H)/2)*(1-pull);
+        }
+        ctx.imageSmoothingQuality='high';
         // optional framing per frame (phones pull back as the bouquet grows, so it fits above the text)
         var z = opts.frame && opts.frame(f, W, H, fw, fh);
         if (z) { var s1 = z.h * H / (z.span * fh), dy1 = z.cy * H - z.mid * fh * s1; s = s + (s1 - s) * z.t; dh = fh * s; dy = dy + (dy1 - dy) * z.t; }
